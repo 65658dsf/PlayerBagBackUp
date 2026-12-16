@@ -1,0 +1,68 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.148'
+}
+
+version = "${minecraft_version}-${mod_version}"
+group = 'io.github.ningmeng123.playerbagbackup'
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+repositories { mavenCentral() }
+
+def mite = files(providers.gradleProperty('miteJar').getOrElse('../miteto1.21.1neoforge/build/libs/MITE-Modern-0.4.6.jar'))
+def ite = files(providers.gradleProperty('iteJar').getOrElse('../MITE Modern ITE/build/libs/MITE-Modern-ITE-0.4.6.jar'))
+def testMods = providers.gradleProperty('testMods').getOrElse('standalone')
+
+sourceSets {
+    gametest {
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+configurations {
+    gametestCompileOnly.extendsFrom compileOnly
+    gametestRuntimeOnly.extendsFrom runtimeOnly
+}
+
+neoForge {
+    version = project.neo_version
+    addModdingDependenciesTo sourceSets.gametest
+    runs {
+        server {
+            server()
+            gameDirectory = file('run-server')
+            programArgument '--nogui'
+        }
+        gameTestServer {
+            type = 'gameTestServer'
+            gameDirectory = file("run-gametest-${testMods}")
+            systemProperty 'neoforge.enabledGameTestNamespaces', 'playerbagbackup'
+            systemProperty 'playerbagbackup.testMods', testMods
+        }
+    }
+    mods {
+        playerbagbackup {
+            sourceSet sourceSets.main
+            sourceSet sourceSets.gametest
+        }
+    }
+}
+
+dependencies {
+    compileOnly mite
+    compileOnly ite
+    if (testMods in ['mite', 'ite']) runtimeOnly mite
+    if (testMods == 'ite') runtimeOnly ite
+
+    testImplementation platform('org.junit:junit-bom:5.11.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.named('test', Test) { useJUnitPlatform() }
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+tasks.named('processResources', ProcessResources) {
+    def metadata = [mod_version: mod_version, neo_version: neo_version, minecraft_version: minecraft_version]
+    inputs.properties(metadata)
+    filesMatching('META-INF/neoforge.mods.toml') { expand(metadata) }
+}

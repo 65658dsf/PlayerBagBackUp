@@ -1,0 +1,8 @@
+.gradle/
+build/
+out/
+run*/
+.idea/
+.vscode/
+*.iml
+/suBagBackup*.jar
