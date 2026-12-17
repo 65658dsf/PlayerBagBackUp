@@ -34,7 +34,10 @@ final class BackupCommands {
     void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         var root = literal("bbu").requires(s -> s.hasPermission(PERMISSION)).executes(this::help)
                 .then(literal("help").executes(this::help))
-                .then(literal("reload").executes(this::reload))
+                .then(literal("reload").executes(c -> changeInterval(c, true)))
+                .then(literal("interval").executes(this::showInterval)
+                        .then(argument("minutes", IntegerArgumentType.integer(0))
+                                .executes(c -> changeInterval(c, false))))
                 .then(literal("all").executes(this::all))
                 .then(literal("list").then(names().executes(c -> list(c, 1))
                         .then(pageArgument().executes(c -> list(c, IntegerArgumentType.getInteger(c, "page"))))))
@@ -92,18 +95,31 @@ final class BackupCommands {
                 /bbu list <玩家名> [页]  列出备份时间
                 /bbu <玩家名> <时间> [目标玩家名]  恢复背包、经验和生存状态
                 /bbu delete <玩家名> <时间> confirm  手动删除
+                /bbu interval [分钟]  查看或设置自动备份间隔，0 表示关闭
                 /bbu reload  重载定时间隔
                 玩家名与子命令重名时，使用 /bbu player <玩家名>"""), false);
         return 1;
     }
 
-    private int reload(CommandContext<CommandSourceStack> c) {
+    private int showInterval(CommandContext<CommandSourceStack> c) {
+        int minutes = service.get().intervalMinutes();
+        c.getSource().sendSuccess(() -> Component.literal(minutes == 0 ? "自动备份已关闭。" :
+                "当前每 " + minutes + " 分钟自动备份一次。"), false);
+        return 1;
+    }
+
+    private int changeInterval(CommandContext<CommandSourceStack> c, boolean reload) {
+        var backups = service.get();
         try {
-            int minutes = service.get().reload();
-            c.getSource().sendSuccess(() -> Component.literal(minutes == 0 ? "已关闭定时备份。" : "定时备份间隔已设为 " + minutes + " 分钟。"), false);
+            if (reload) backups.reload();
+            else backups.setInterval(IntegerArgumentType.getInteger(c, "minutes"));
+            int minutes = backups.intervalMinutes();
+            c.getSource().sendSuccess(() -> Component.literal(minutes == 0 ? "已关闭自动备份。" :
+                    "已设置为每 " + minutes + " 分钟自动备份一次，从现在开始计时。"), false);
             return 1;
         } catch (IOException | IllegalArgumentException ex) {
-            c.getSource().sendFailure(Component.literal("重载失败，已保留原配置。" + ex.getMessage()));
+            LOG.error("更新自动备份间隔失败", ex);
+            c.getSource().sendFailure(Component.literal("更新失败，原备份间隔和倒计时保持不变。请检查配置文件和服务端日志。"));
             return 0;
         }
     }

@@ -28,7 +28,7 @@ final class BackupService implements AutoCloseable {
     private final Path configPath;
     private final ExecutorService worker = Executors.newSingleThreadExecutor(Thread.ofPlatform().name("PlayerBagBackUp I/O").factory());
     private final Set<UUID> restoring = new HashSet<>();
-    private long intervalTicks;
+    private BackupConfig config = BackupConfig.DEFAULT;
     private long remaining;
 
     BackupService(MinecraftServer server, Path configPath) {
@@ -38,22 +38,35 @@ final class BackupService implements AutoCloseable {
         try {
             reload();
         } catch (IOException | IllegalArgumentException e) {
-            intervalTicks = remaining = new BackupConfig(30).intervalTicks();
-            LOG.error("配置读取失败，暂用 30 分钟间隔。请修正 {} 后运行 /bbu reload", configPath, e);
+            remaining = config.intervalTicks();
+            LOG.error("配置读取失败，暂用 {} 分钟间隔。请修正 {} 后运行 /bbu reload", config.minutes(), configPath, e);
         }
         LOG.info("PlayerBagBackUp 已启动，定时间隔 {} 分钟，MITE={}，ITE={}",
-                intervalTicks / 1200, PlayerSnapshot.MITE, PlayerSnapshot.ITE);
+                config.minutes(), PlayerSnapshot.MITE, PlayerSnapshot.ITE);
     }
 
-    int reload() throws IOException {
-        BackupConfig config = BackupConfig.load(configPath);
-        intervalTicks = remaining = config.intervalTicks();
+    int intervalMinutes() {
         return config.minutes();
     }
 
+    void reload() throws IOException {
+        applyConfig(BackupConfig.load(configPath));
+    }
+
+    void setInterval(int minutes) throws IOException {
+        var next = new BackupConfig(minutes);
+        next.save(configPath);
+        applyConfig(next);
+    }
+
+    private void applyConfig(BackupConfig next) {
+        config = next;
+        remaining = next.intervalTicks();
+    }
+
     void tick() {
-        if (intervalTicks > 0 && --remaining <= 0) {
-            remaining = intervalTicks;
+        if (config.minutes() > 0 && --remaining <= 0) {
+            remaining = config.intervalTicks();
             for (var player : server.getPlayerList().getPlayers()) {
                 if (!player.isAlive()) continue;
                 backup(player, "auto").whenCompleteAsync((id, error) -> {

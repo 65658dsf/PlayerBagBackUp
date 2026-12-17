@@ -70,6 +70,30 @@ class BackupFilesTest {
         assertThrows(IllegalArgumentException.class, () -> store.find("Alice"));
     }
 
+    @Test void savedIntervalSurvivesRestartWithoutDiscardingOtherSettings() throws IOException {
+        Path config = root.resolve("config/playerbagbackup.properties");
+        new BackupConfig(15).save(config);
+        assertEquals(15, BackupConfig.load(config).minutes());
+        Files.writeString(config, "# backuptime=60\r\nother=保留\r\n  backuptime : 15\r\n");
+        new BackupConfig(7).save(config);
+        assertEquals("# backuptime=60\r\nother=保留\r\nbackuptime=7\r\n", Files.readString(config));
+        assertEquals(8400L, BackupConfig.load(config).intervalTicks());
+        new BackupConfig(0).save(config);
+        assertEquals(0, BackupConfig.load(config).minutes());
+        assertThrows(IllegalArgumentException.class, () -> new BackupConfig(-1));
+    }
+
+    @Test void invalidPropertiesCannotBeReplacedByAnUnreadableConfig() throws IOException {
+        Path config = root.resolve("playerbagbackup.properties");
+        String original = "backuptime=10\nother=\\uZZZZ\n";
+        Files.writeString(config, original);
+        assertThrows(IllegalArgumentException.class, () -> new BackupConfig(20).save(config));
+        assertEquals(original, Files.readString(config));
+        try (var files = Files.list(root)) {
+            assertEquals(List.of(config), files.toList());
+        }
+    }
+
     @Test void intervalReloadDisablesTimerAndNeverIntroducesRetention() throws IOException {
         Path config = root.resolve("config/playerbagbackup.properties");
         assertEquals(36000L, BackupConfig.load(config).intervalTicks());

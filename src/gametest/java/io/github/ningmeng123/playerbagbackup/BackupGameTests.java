@@ -1,6 +1,7 @@
 package io.github.ningmeng123.playerbagbackup;
 
 import com.mojang.authlib.GameProfile;
+import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.io.IOException;
@@ -9,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
+import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -32,6 +34,52 @@ import net.neoforged.neoforge.network.registration.NetworkRegistry;
 @PrefixGameTestTemplate(false)
 public final class BackupGameTests {
     private BackupGameTests() {}
+
+    @GameTest(template = "empty")
+    public static void intervalCommandUpdatesTimerAndPersistsMinutes(GameTestHelper h) throws Exception {
+        try (var session = new Session(h, "Interval")) {
+            var player = session.player;
+            var admin = player.createCommandSourceStack().withPermission(2).withSuppressedOutput();
+            var config = Files.createTempDirectory("playerbagbackup").resolve("config.properties");
+            try {
+                try (var service = new BackupService(player.server, config)) {
+                    var dispatcher = new CommandDispatcher<CommandSourceStack>();
+                    new BackupCommands(() -> service).register(dispatcher);
+                    boolean denied = false;
+                    try { dispatcher.execute("bbu interval 5", admin.withPermission(0)); }
+                    catch (CommandSyntaxException ex) { denied = true; }
+                    h.assertTrue(denied && service.intervalMinutes() == 30, "Permission level 2 required");
+                    for (String input : List.of("-1", "1.5", "abc")) {
+                        boolean rejected = false;
+                        try { dispatcher.execute("bbu interval " + input, admin); }
+                        catch (CommandSyntaxException ex) { rejected = true; }
+                        h.assertTrue(rejected && service.intervalMinutes() == 30, "Reject invalid input " + input);
+                    }
+                    for (int i = 0; i < 600; i++) service.tick();
+                    h.assertValueEqual(dispatcher.execute("bbu interval 1", admin), 1, "Set a one-minute interval");
+                    h.assertTrue(service.intervalMinutes() == 1 && BackupConfig.load(config).minutes() == 1, "Live and saved value");
+                    for (int i = 0; i < 1199; i++) service.tick();
+                    var owner = BackupService.owner(player);
+                    h.assertTrue(service.page(owner, 1, 10).join().ids().isEmpty(), "New deadline starts at the change");
+                    h.assertValueEqual(dispatcher.execute("bbu interval", admin), 1, "Read interval without resetting countdown");
+                    service.tick();
+                    waitFor(player, () -> session.chat.size() == 1, "One minute triggers one backup");
+                    dispatcher.execute("bbu interval 0", admin);
+                    for (int i = 0; i < 2400; i++) service.tick();
+                    h.assertValueEqual(service.page(owner, 1, 10).join().ids().size(), 1, "Disabled timer");
+                    dispatcher.execute("bbu interval 15", admin);
+                    h.assertValueEqual(service.intervalMinutes(), 15, "Re-enable timer");
+                }
+                try (var restarted = new BackupService(player.server, config)) {
+                    h.assertValueEqual(restarted.intervalMinutes(), 15, "Service restart keeps minutes");
+                }
+            } finally {
+                Files.deleteIfExists(config);
+                Files.deleteIfExists(config.getParent());
+            }
+        }
+        h.succeed();
+    }
 
     @GameTest(template = "empty")
     public static void autoBackupSendsPrivateChatOnlyAfterSaving(GameTestHelper h) throws IOException {
